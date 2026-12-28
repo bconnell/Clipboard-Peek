@@ -1,4 +1,8 @@
 using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Text.Json;
+using ClipboardPeek.Validation;
 using ClipboardPeek.Core;
 
 static void Require(bool condition, string description)
@@ -7,6 +11,39 @@ static void Require(bool condition, string description)
     {
         throw new InvalidOperationException($"Failed: {description}");
     }
+}
+
+if (args.Length != 0)
+{
+    try
+    {
+        if (args.Length == 2 && args[0] == "--verify-nuget-audit")
+        {
+            ReleaseAudit.Verify(File.ReadAllText(args[1]));
+            Console.WriteLine("Verified complete NuGet transitive vulnerability report: no findings.");
+        }
+        else if ((args.Length == 3 || args.Length == 4) && args[0] == "--verify-bundle")
+        {
+            string? expectedRuntime = args.Length == 4 ? ReleaseDependencies.ReadRuntimeVersion(args[3]) : null;
+            Console.WriteLine(ReleaseBundle.Verify(args[2], args[1], expectedRuntime));
+        }
+        else if (args.Length == 5 && args[0] == "--verify-dependencies")
+        {
+            Console.WriteLine(ReleaseDependencies.Verify(args[1], args[2], args[3], args[4]));
+        }
+        else
+        {
+            Console.Error.WriteLine("Expected --verify-nuget-audit <json-file>, --verify-bundle <rid> <executable> [inventory], or --verify-dependencies <rid> <assets> <inventory> <sdk-version>.");
+            Environment.ExitCode = 2;
+        }
+    }
+    catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or
+        FormatException or ArgumentException or KeyNotFoundException)
+    {
+        Console.Error.WriteLine("RELEASE BLOCKED: " + (exception is InvalidOperationException ? exception.Message : exception.GetType().Name));
+        Environment.ExitCode = 1;
+    }
+    return;
 }
 
 PreviewState preview = new();
@@ -108,5 +145,60 @@ Require(!repeatedCopy.Observe("same text"), "clear suppresses idle redisplay");
 Require(repeatedCopy.Observe("same text", force: true), "explicit second copy restores cleared text");
 Require(repeatedCopy.DisplayText == "same text", "repeated copy is readable");
 repeatedCopy.DisposeContent();
+
+// A user action that occurs while a clipboard retrieval is awaiting must
+// prevent that old retrieval from reopening or replacing the preview.
+ClipboardChangeGate interruptedRead = new();
+interruptedRead.PrimeSequence(700);
+ulong pendingBeforeClear = interruptedRead.ReadRevision;
+interruptedRead.PrimeSequence(701);
+Require(!interruptedRead.ObserveIfCurrent("old pending copy", 701, pendingBeforeClear),
+    "clear rejects a read begun before the clear action");
+Require(interruptedRead.HasUnchangedNativeSequence(701), "clear does not unprime current token");
+ulong freshAfterClear = interruptedRead.ReadRevision;
+Require(interruptedRead.ObserveIfCurrent("fresh copy after clear", 702, freshAfterClear),
+    "new post-clear copy still opens");
+
+ulong pendingBeforeFreeze = interruptedRead.ReadRevision;
+interruptedRead.InvalidatePendingRead(); // Freeze.
+interruptedRead.InvalidatePendingRead(); // Resume.
+Require(!interruptedRead.ObserveIfCurrent("stale copy during freeze", 703, pendingBeforeFreeze),
+    "freeze/resume rejects stale asynchronous clipboard result");
+Require(interruptedRead.ObserveIfCurrent("copy read after resume", 703, interruptedRead.ReadRevision),
+    "stale result did not consume the next real clipboard change");
+
+ClipboardChangeGate fallbackRead = new();
+Require(!fallbackRead.Observe("baseline", null), "fallback startup stays hidden");
+ulong pendingBeforeDismiss = fallbackRead.ReadRevision;
+fallbackRead.InvalidatePendingRead();
+Require(!fallbackRead.ObserveIfCurrent("old pending result", null, pendingBeforeDismiss),
+    "fallback dismiss rejects stale asynchronous read");
+Require(fallbackRead.ObserveIfCurrent("fresh result", null, fallbackRead.ReadRevision),
+    "fallback is not wedged by invalidation");
+ulong pendingBeforeExit = fallbackRead.ReadRevision;
+fallbackRead.Reset();
+Require(!fallbackRead.ObserveIfCurrent("late result after close", null, pendingBeforeExit),
+    "closing rejects late reads");
+Require(!fallbackRead.IsPrimed, "late result cannot resurrect discarded digest");
+
+const string cleanAudit = """
+    {"version":1,"parameters":"--vulnerable --include-transitive","sources":["https://api.nuget.org/v3/index.json"],
+     "projects":[{"path":"src/ClipboardPeek/ClipboardPeek.csproj"}]}
+    """;
+ReleaseAudit.Verify(cleanAudit);
+static bool AuditRejects(string value)
+{
+    try { ReleaseAudit.Verify(value); return false; }
+    catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+    { return true; }
+}
+Require(AuditRejects("{}"), "empty audit rejected");
+Require(AuditRejects("not JSON"), "malformed audit rejected");
+Require(AuditRejects(cleanAudit.Replace("--include-transitive", "")), "direct-only audit rejected");
+Require(AuditRejects(cleanAudit.Replace("ClipboardPeek.csproj", "Other.csproj")), "wrong project audit rejected");
+Require(AuditRejects(cleanAudit.Replace("https://", "http://")), "insecure advisory source rejected");
+Require(AuditRejects(cleanAudit.Replace("\"projects\"", "\"problems\":[{\"text\":\"feed unavailable\"}],\"projects\"")), "unavailable advisory feed rejected");
+Require(AuditRejects(cleanAudit.Replace("\"path\":", "\"frameworks\":[{\"packages\":[{\"vulnerabilities\":[{\"severity\":\"High\"}]}]}],\"path\":")), "nested vulnerability rejected");
+Require(AuditRejects(cleanAudit.Replace("\"version\":1", "\"version\":2")), "unrecognized report schema rejected");
 
 Console.WriteLine("All ClipboardPeek core tests passed.");

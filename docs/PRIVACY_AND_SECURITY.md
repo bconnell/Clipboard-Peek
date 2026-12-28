@@ -6,9 +6,9 @@ Clipboard Peek reads plain text from the operating system clipboard and displays
 | --- | --- |
 | Clipboard preview | Process memory until replaced, cleared, or closed |
 | Change marker | SHA256 digest in process memory until replaced or closed |
-| Actual system clipboard | Owned by the operating system and never modified by Clipboard Peek |
+| Actual system clipboard | Owned by the operating system; monitoring never writes to it. Explicit user Copy can replace clipboard text. |
 
-Hide masks the preview visually but retains content in memory. Freeze stops reading while active. Clear clears the local preview, not the system clipboard. This is not secure encryption or a secret management tool. Screen recording, shoulder surfing, crash dumps and local privileged access can expose copied secrets.
+Hide masks the preview visually but retains content in memory. Freeze stops reading while active. Clear clears the local preview, not the system clipboard. Standard Copy in the read-only text control is a user-initiated write. A delayed read from before Clear or Dismiss is not allowed to reopen the preview. Undo history is disabled. This is not secure encryption or a secret management tool. Screen recording, remote desktop or forwarded displays, shoulder surfing, crash dumps and local privileged access can expose copied secrets.
 
 Input is rendered as text and not executed. The latest text is preserved in memory without an application-imposed character limit; exceptionally large content can consume significant memory. Clipboard exceptions are handled without writing contents to logs. Windows and Linux desktop behavior depends on the compositor/window manager and security context. No administrator privileges are expected.
 

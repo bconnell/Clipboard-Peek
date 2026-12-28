@@ -14,6 +14,18 @@ public sealed class ClipboardChangeGate
     private ulong? _lastSequence;
     public bool IsPrimed { get; private set; }
 
+    // An asynchronous read belongs to the current user-intent generation.
+    // Clear, dismissal, freeze/resume and closing can invalidate a pending result.
+    public ulong ReadRevision { get; private set; }
+
+    public void InvalidatePendingRead()
+    {
+        ReadRevision = unchecked(ReadRevision + 1);
+    }
+
+    public bool ObserveIfCurrent(string? text, ulong? sequence, ulong revision) =>
+        revision == ReadRevision && Observe(text, sequence);
+
     public bool HasUnchangedNativeSequence(ulong? sequence) =>
         IsPrimed && _lastSequence.HasValue && sequence.HasValue &&
         _lastSequence.Value == sequence.Value;
@@ -54,6 +66,7 @@ public sealed class ClipboardChangeGate
 
     public void Reset()
     {
+        InvalidatePendingRead();
         if (_lastDigest is not null)
         {
             CryptographicOperations.ZeroMemory(_lastDigest);
