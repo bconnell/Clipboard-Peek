@@ -32,8 +32,7 @@ public sealed class ClipboardChangeGate
     public bool Observe(string? text, ulong? sequence)
     {
         byte[] digest = SHA256.HashData(
-            MemoryMarshal.AsBytes((text ?? string.Empty).AsSpan(
-                0, Math.Min(text?.Length ?? 0, PreviewState.MaximumCharacters))));
+            MemoryMarshal.AsBytes((text ?? string.Empty).AsSpan()));
 
         bool hasChanged = IsPrimed &&
             ((_lastSequence.HasValue && sequence.HasValue && _lastSequence.Value != sequence.Value)

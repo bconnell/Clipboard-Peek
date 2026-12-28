@@ -34,7 +34,7 @@ Clipboard Peek never pastes text, edits the system clipboard, saves a clipboard 
 - A transparent overlay is **not click through**. Mouse clicks still interact with the viewer. Native click through is not part of this release.
 - **Hide** masks the displayed text but still allows clipboard updates and keeps the latest text in application memory. Use **Freeze** or close the program before copying secrets.
 - **Clear** clears the preview only, not the system clipboard. It suppresses the current text until different clipboard text is observed.
-- The viewer displays at most 65,536 copied characters, with a visible truncation message. The clipboard read can temporarily allocate a larger string.
+- The viewer preserves the complete copied text without an application-imposed character limit. Practical capacity and rendering responsiveness depend on available memory and the desktop framework.
 - The viewer polls roughly every 700 milliseconds. Windows uses clipboard sequence numbers to notice a new copy even when the text is identical. On Linux and macOS, the fallback compares text content and cannot reliably detect identical copies.
 - The tray icon works on Windows and on Linux desktops with a compatible status indicator or AppIndicator. Some Linux desktop environments require an extension. If the tray is unavailable, a new text copy can still open the window; exit the program using your desktop's process management tools.
 - Transparency, clipboard permission and rendering can vary across Linux desktops and Wayland environments. Human acceptance on the exact supported desktop is required.

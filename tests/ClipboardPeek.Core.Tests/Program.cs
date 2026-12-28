@@ -36,10 +36,43 @@ Require(preview.Observe("new copy"), "new clipboard content appears after clear"
 Require(preview.Observe("multi\nline\ttext 😀"), "multiline Unicode text accepted");
 Require(preview.DisplayText.Contains("😀", StringComparison.Ordinal), "Unicode preserved");
 
-string largeText = new('x', PreviewState.MaximumCharacters + 100);
-Require(preview.Observe(largeText), "large text is captured with a display limit");
-Require(preview.CapturedText!.Length < largeText.Length, "preview limits displayed size");
-Require(preview.CapturedText.Contains("limited", StringComparison.Ordinal), "visible truncation warning");
+string largeText = new('x', 1_048_576);
+Require(preview.Observe(largeText), "large text is captured");
+Require(preview.CapturedText == largeText, "complete text preserved");
+Require(preview.DisplayText == largeText, "complete text displayed");
+Require(!preview.Observe(largeText), "identical large text ignored");
+
+string changedTail = largeText[..^1] + "y";
+Require(preview.Observe(changedTail), "same-length tail change detected");
+Require(preview.CapturedText == changedTail, "changed tail preserved");
+
+preview.SetMasked(true);
+Require(preview.DisplayText != changedTail, "large text remains maskable");
+preview.SetMasked(false);
+Require(preview.DisplayText == changedTail, "unmask restores complete text");
+
+preview.SetFrozen(true);
+Require(!preview.Observe(largeText), "freeze preserves large preview");
+preview.SetFrozen(false);
+
+preview.Clear();
+Require(preview.CapturedText is null, "clear releases large preview");
+Require(!preview.Observe(changedTail), "clear suppresses unchanged large text");
+Require(preview.Observe(largeText), "changed large text appears after clear");
+ClipboardChangeGate largeGate = new();
+Require(!largeGate.Observe(largeText, null), "complete large clipboard baseline remains hidden");
+Require(!largeGate.Observe(largeText, null), "identical large clipboard remains quiet");
+Require(largeGate.Observe(changedTail, null), "same-length tail change beyond former limit is detected");
+Require(!largeGate.Observe(changedTail, null), "identical changed large content stays quiet");
+largeGate.Reset();
+
+ClipboardChangeGate largeNativeGate = new();
+largeNativeGate.PrimeSequence(600);
+Require(largeNativeGate.HasUnchangedNativeSequence(600), "unchanged native token avoids repeated large reads");
+Require(largeNativeGate.Observe(largeText, 601), "new native sequence admits complete large text");
+Require(largeNativeGate.Observe(largeText, 602), "identical large native recopy remains detectable");
+largeNativeGate.Reset();
+
 preview.DisposeContent();
 Require(preview.CapturedText is null, "close clears preview reference");
 Require(preview.Observe("new session"), "core model can be reused after disposal");
