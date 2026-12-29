@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Required by the existing LibraryImport source-generated Win32 interop. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>ClipboardPeek</AssemblyName>
     <RootNamespace>ClipboardPeek</RootNamespace>
   </PropertyGroup>

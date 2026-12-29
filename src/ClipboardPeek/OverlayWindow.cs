@@ -1,7 +1,9 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -27,6 +29,7 @@ public sealed class OverlayWindow : Window
     private readonly Button _pinButton;
 
     private bool _readingClipboard;
+    private long _readStartedTimestamp;
     private bool _openedOnce;
     private bool _closed;
     private IClipboard? _monitorClipboard;
@@ -75,6 +78,8 @@ public sealed class OverlayWindow : Window
             Text = _preview.DisplayText,
             AcceptsReturn = true,
             IsReadOnly = true,
+            // A projection of clipboard content must not keep an undo history.
+            IsUndoEnabled = false,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 14,
             FontFamily = FontFamily.Default,
@@ -84,9 +89,12 @@ public sealed class OverlayWindow : Window
             Padding = new Thickness(4)
         };
 
+        AutomationProperties.SetName(_textBox, "Clipboard text preview");
+
         _freezeButton = MakeButton("Freeze");
         _freezeButton.Click += (_, _) =>
         {
+            _changeGate.InvalidatePendingRead();
             _preview.SetFrozen(!_preview.IsFrozen);
             RenderState();
         };
@@ -114,6 +122,7 @@ public sealed class OverlayWindow : Window
         };
 
         Button closeButton = MakeButton("×");
+        AutomationProperties.SetName(closeButton, "Dismiss preview");
         ToolTip.SetTip(closeButton, "Dismiss preview. Clipboard Peek remains in the tray.");
         closeButton.Click += (_, _) => DismissPreview();
 
@@ -126,6 +135,7 @@ public sealed class OverlayWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0)
         };
+        AutomationProperties.SetName(opacitySlider, "Background tint percent");
         opacitySlider.PropertyChanged += (_, eventArgs) =>
         {
             if (eventArgs.Property == RangeBase.ValueProperty)
@@ -161,13 +171,23 @@ public sealed class OverlayWindow : Window
         Border titleDragRegion = new()
         {
             Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            Focusable = true,
             Child = titlePanel,
             VerticalAlignment = VerticalAlignment.Stretch
         };
+        AutomationProperties.SetName(titleDragRegion, "Move or resize Clipboard Peek");
+        AutomationProperties.SetHelpText(titleDragRegion, "Arrow keys move the window. Shift and arrow keys resize.");
+        ToolTip.SetTip(titleDragRegion, "Focus title: arrows move, Shift + arrows resize.");
+        titleDragRegion.GotFocus += (_, _) => titleDragRegion.BorderBrush = Brushes.LightSkyBlue;
+        titleDragRegion.LostFocus += (_, _) => titleDragRegion.BorderBrush = Brushes.Transparent;
+        titleDragRegion.KeyDown += (_, args) => HandleTitleKeyboard(args);
         titleDragRegion.PointerPressed += (_, eventArgs) =>
         {
             if (eventArgs.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
+                titleDragRegion.Focus();
                 BeginMoveDrag(eventArgs);
             }
         };
@@ -265,7 +285,10 @@ public sealed class OverlayWindow : Window
         {
             _closed = true;
             _clipboardTimer.Stop();
+            _clipboardTimer.Tick -= OnClipboardTick;
+            _monitorClipboard = null;
             _preview.DisposeContent();
+            _textBox.Text = string.Empty;
             _changeGate.Reset();
         };
     }
@@ -290,6 +313,66 @@ public sealed class OverlayWindow : Window
         root.Children.Add(target);
     }
 
+    private void HandleTitleKeyboard(KeyEventArgs args)
+    {
+        if (args.KeyModifiers != KeyModifiers.None && args.KeyModifiers != KeyModifiers.Shift)
+        {
+            return;
+        }
+
+        (int x, int y) = args.Key switch
+        {
+            Key.Left => (-1, 0),
+            Key.Right => (1, 0),
+            Key.Up => (0, -1),
+            Key.Down => (0, 1),
+            _ => (0, 0)
+        };
+        if (x == 0 && y == 0)
+        {
+            return;
+        }
+
+        const double keyboardStep = 10; // A small DIP adjustment, not a window-size limit.
+        try
+        {
+            if (args.KeyModifiers == KeyModifiers.Shift)
+            {
+                if (x != 0) Width = Math.Max(MinWidth, Bounds.Width + x * keyboardStep);
+                if (y != 0) Height = Math.Max(MinHeight, Bounds.Height + y * keyboardStep);
+            }
+            else
+            {
+                int pixels = Math.Max(1, (int)Math.Round(keyboardStep * RenderScaling));
+                PixelPoint proposed = new(Position.X + x * pixels, Position.Y + y * pixels);
+                if (TitleIsReachable(proposed))
+                {
+                    Position = proposed;
+                }
+            }
+        }
+        catch (NotSupportedException)
+        {
+            _status.Text = "This desktop limits window positioning.";
+        }
+
+        args.Handled = true;
+    }
+
+    private bool TitleIsReachable(PixelPoint topLeft)
+    {
+        PixelPoint titleAnchor = new(topLeft.X + (int)Math.Round(24 * RenderScaling),
+            topLeft.Y + (int)Math.Round(24 * RenderScaling));
+        foreach (Avalonia.Platform.Screen screen in Screens.All)
+        {
+            if (screen.WorkingArea.Contains(titleAnchor))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void ShowPreview(bool activate = false)
     {
         if (_closed)
@@ -298,9 +381,28 @@ public sealed class OverlayWindow : Window
         }
 
         ShowInTaskbar = true;
-        if (!IsVisible)
+        bool reopening = !IsVisible;
+        if (reopening)
         {
             Show();
+        }
+
+        // Recover an unreachable title only when reopening or explicitly
+        // requesting Show, never during ordinary clipboard-driven updates.
+        if (reopening || activate)
+        {
+            try
+            {
+                if (!TitleIsReachable(Position) && Screens.Primary is Avalonia.Platform.Screen primary)
+                {
+                    Position = primary.WorkingArea.Position;
+                }
+            }
+            catch (NotSupportedException)
+            {
+                // Some compositors do not expose absolute positioning.
+                // Clipboard preview still works without this optional recovery.
+            }
         }
 
         if (activate)
@@ -313,6 +415,18 @@ public sealed class OverlayWindow : Window
     {
         if (!_closed)
         {
+            // Suppress the clipboard state present at the user's dismissal.
+            // Windows can capture its native identity immediately. Elsewhere
+            // only the most recently observed content can be identified.
+            ulong? currentSequence = WindowsClipboardSequence.Read();
+            if (currentSequence.HasValue)
+            {
+                _changeGate.PrimeSequence(currentSequence.Value);
+            }
+            else
+            {
+                _changeGate.InvalidatePendingRead();
+            }
             Hide();
             ShowInTaskbar = false;
         }
@@ -346,18 +460,32 @@ public sealed class OverlayWindow : Window
 
     private async void OnClipboardTick(object? sender, EventArgs eventArgs)
     {
-        if (_readingClipboard || _closed || _preview.IsFrozen)
+        if (_closed || _preview.IsFrozen)
         {
             return;
         }
 
+        if (_readingClipboard)
+        {
+            // A stalled platform clipboard owner may not accept cancellation.
+            // Keep at most one read in flight and report the wait rather than
+            // creating overlapping, potentially unbounded retrieval tasks.
+            if (Stopwatch.GetElapsedTime(_readStartedTimestamp) >
+                TimeSpan.FromTicks(_clipboardTimer.Interval.Ticks * 4))
+            {
+                _status.Text = "Waiting for clipboard.";
+            }
+            return;
+        }
+
         _readingClipboard = true;
+        _readStartedTimestamp = Stopwatch.GetTimestamp();
         try
         {
-            await ReadClipboardAsync();
+            bool available = await ReadClipboardAsync();
             if (!_closed)
             {
-                _status.Text = "Local preview. No history saved.";
+                _status.Text = available ? "Local preview. No history saved." : "Clipboard currently unavailable.";
             }
         }
         catch (Exception)
@@ -374,41 +502,44 @@ public sealed class OverlayWindow : Window
         }
     }
 
-    private async Task ReadClipboardAsync()
+    private async Task<bool> ReadClipboardAsync()
     {
         IClipboard? clipboard = _monitorClipboard ?? Clipboard;
         if (clipboard is null)
         {
-            return;
+            return false;
         }
 
+        ulong revision = _changeGate.ReadRevision;
         ulong? sequenceBefore = WindowsClipboardSequence.Read();
         if (_changeGate.HasUnchangedNativeSequence(sequenceBefore))
         {
             // On Windows an unchanged clipboard token avoids fetching large content.
-            return;
+            return true;
         }
 
         string? copiedText = await clipboard.TryGetTextAsync();
         ulong? sequenceAfter = WindowsClipboardSequence.Read();
         if (_closed || _preview.IsFrozen)
         {
-            return;
+            return true;
         }
 
         // Do not take a baseline from a clipboard that changed during the read.
         if (sequenceBefore.HasValue && sequenceAfter.HasValue &&
             sequenceBefore.Value != sequenceAfter.Value)
         {
-            return;
+            return true;
         }
 
-        if (_changeGate.Observe(copiedText, sequenceAfter))
+        if (_changeGate.ObserveIfCurrent(copiedText, sequenceAfter, revision))
         {
             _preview.Observe(copiedText, force: true);
             RenderState();
             ShowPreview();
         }
+
+        return true;
     }
 }
 

@@ -5,12 +5,10 @@ using System.Security.Cryptography;
 namespace ClipboardPeek.Core;
 
 /// <summary>
-/// Keeps only the latest bounded plaintext preview in process memory.
+/// Keeps only the latest complete plaintext preview in process memory.
 /// </summary>
 public sealed class PreviewState
 {
-    public const int MaximumCharacters = 65_536;
-    private const string TruncationNotice = "\n\n[Preview limited to 65,536 characters]";
     private byte[]? _lastObservedHash;
 
     public bool IsFrozen { get; private set; }
@@ -28,11 +26,7 @@ public sealed class PreviewState
             return false;
         }
 
-        string boundedText = clipboardText.Length > MaximumCharacters
-            ? string.Concat(clipboardText.AsSpan(0, MaximumCharacters), TruncationNotice)
-            : clipboardText;
-
-        byte[] hash = SHA256.HashData(MemoryMarshal.AsBytes(boundedText.AsSpan()));
+        byte[] hash = SHA256.HashData(MemoryMarshal.AsBytes(clipboardText.AsSpan()));
         if (!force && _lastObservedHash is not null &&
             CryptographicOperations.FixedTimeEquals(hash, _lastObservedHash))
         {
@@ -46,7 +40,7 @@ public sealed class PreviewState
         }
 
         _lastObservedHash = hash;
-        CapturedText = boundedText;
+        CapturedText = clipboardText;
         return true;
     }
 

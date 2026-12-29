@@ -18,12 +18,12 @@ This checklist is **not evidence of a pass**. Every checkbox starts unverified. 
 - [ ] Dismiss via ×, copy again to reopen, and verify Clear dismisses without erasing the OS clipboard.
 - [ ] Freeze prevents clipboard replacement; Resume updates from the actual current clipboard.
 - [ ] Hide masks current preview and subsequent copied content; Show reveals the current content.
-- [ ] Clear does not erase the OS clipboard and suppresses redisplay until different clipboard text appears.
-- [ ] Test empty clipboard, plain Unicode, emoji, tabs, newlines, large content and rapid copy changes.
-- [ ] The viewer can be navigated using a keyboard only; every action remains discoverable and visibly focused.
+- [ ] Clear does not erase the OS clipboard; Windows permits a subsequent identical copy to reopen. The fallback suppresses the last observed text.
+- [ ] Test empty clipboard, plain Unicode, emoji, tabs, newlines, large content and rapid copy changes. With synthetic text, verify a same-length tail change in a 1-million-character clipboard is detected and the full preview remains usable. During delayed/locked clipboard retrieval, Clear, Dismiss, Freeze/Resume and Exit must not allow a stale read to reopen or overwrite the preview. Confirm explicit Copy from the preview writes only the selected text.
+- [ ] The viewer can be navigated using a keyboard only; every action remains discoverable and visibly focused. Confirm assistive technology announces text preview, tint slider, title movement and Dismiss preview by meaningful names. Focus the title with Tab; verify visible focus, keyboard arrow movement and Shift + arrow resizing, minimum dimensions and recovery after disconnecting a monitor. Test compositor restrictions honestly.
 - [ ] Test 100%, 125%, 150%, 200% scaling; small screens, multi-monitor move, and a high contrast background.
 - [ ] Run while idle and while copying repeatedly on an 8 GB or lower memory class machine. Record CPU, RAM and any errors.
-- [ ] Window close releases process, with no leftover service, auto start entry, application clipboard history or network transmission.
+- [ ] Tray Exit releases process; the preview × only dismisses, with no leftover service, auto start entry, application clipboard history or network transmission.
 - [ ] Test locked desktop, sleep/resume and clipboard temporarily held by another process. No freeze or crash.
 
 ## Linux desktop, x64
